@@ -1,0 +1,158 @@
+contract AnonymousReview {
+  // Public ledger state - visible on-chain
+  public struct ReviewMetadata {
+    reviewId: Field,
+    timestamp: Field,
+    rating: Field,  // 1-5 scale
+    isVerified: Bool,
+    responseCount: Field
+  }
+
+  public struct ReviewerReputation {
+    totalReviews: Field,
+    averageRating: Field,
+    trustScore: Field
+  }
+
+  // Public state
+  public ledger: {
+    reviews: Map<Field, ReviewMetadata>,
+    reviewers: Map<Field, ReviewerReputation>,
+    nextReviewId: Field,
+    platformRating: Field,
+    totalReviews: Field
+  }
+
+  // Private witness - known only to reviewer
+  private struct ReviewContent {
+    content: String,
+    reviewerHash: Field,  // Anonymous identifier
+    category: String,
+    verified: Bool
+  }
+
+  // Initialize the contract
+  public fn initialize() {
+    ledger.nextReviewId = 0;
+    ledger.platformRating = 0;
+    ledger.totalReviews = 0;
+  }
+
+  // Submit an anonymous review
+  // Private inputs: review content and reviewer identity hash
+  // Public output: review metadata only
+  public fn submitReview(
+    private content: String,
+    private reviewerHash: Field,
+    private category: String,
+    rating: Field,
+    verified: Bool
+  ) -> Field {
+    // Validate rating is between 1-5
+    assert(rating >= 1 && rating <= 5, "Rating must be between 1 and 5");
+
+    let reviewId = ledger.nextReviewId;
+    
+    // Create public metadata (content remains private)
+    let metadata = ReviewMetadata {
+      reviewId: reviewId,
+      timestamp: getCurrentTimestamp(),
+      rating: rating,
+      isVerified: verified,
+      responseCount: 0
+    };
+
+    // Store metadata on public ledger
+    ledger.reviews[reviewId] = metadata;
+    ledger.nextReviewId = reviewId + 1;
+    ledger.totalReviews = ledger.totalReviews + 1;
+
+    // Update platform rating (weighted average)
+    updatePlatformRating(rating);
+
+    // Update reviewer reputation (using anonymous hash)
+    updateReviewerReputation(reviewerHash, rating);
+
+    // Return review ID for reference
+    reviewId
+  }
+
+  // Get review metadata (public data only)
+  public fn getReviewMetadata(reviewId: Field) -> ReviewMetadata {
+    assert(ledger.reviews[reviewId] != null, "Review not found");
+    ledger.reviews[reviewId]
+  }
+
+  // Get reviewer reputation (anonymous)
+  public fn getReviewerReputation(reviewerHash: Field) -> ReviewerReputation {
+    if (ledger.reviewers[reviewerHash] == null) {
+      ReviewerReputation {
+        totalReviews: 0,
+        averageRating: 0,
+        trustScore: 0
+      }
+    } else {
+      ledger.reviewers[reviewerHash]
+    }
+  }
+
+  // Internal function to update platform rating
+  private fn updatePlatformRating(newRating: Field) {
+    let totalRating = ledger.platformRating * ledger.totalReviews + newRating;
+    ledger.platformRating = totalRating / (ledger.totalReviews + 1);
+  }
+
+  // Internal function to update reviewer reputation
+  private fn updateReviewerReputation(reviewerHash: Field, rating: Field) {
+    let currentRep = ledger.reviewers[reviewerHash];
+    
+    if (currentRep == null) {
+      ledger.reviewers[reviewerHash] = ReviewerReputation {
+        totalReviews: 1,
+        averageRating: rating,
+        trustScore: 50  // Starting trust score
+      };
+    } else {
+      let newTotal = currentRep.totalReviews + 1;
+      let newAverage = (currentRep.averageRating * currentRep.totalReviews + rating) / newTotal;
+      let newTrustScore = calculateTrustScore(newTotal, newAverage);
+      
+      ledger.reviewers[reviewerHash] = ReviewerReputation {
+        totalReviews: newTotal,
+        averageRating: newAverage,
+        trustScore: newTrustScore
+      };
+    }
+  }
+
+  // Calculate trust score based on review count and consistency
+  private fn calculateTrustScore(reviewCount: Field, avgRating: Field) -> Field {
+    // Trust score increases with more reviews (up to 100)
+    // Penalizes extreme ratings
+    let countScore = min(reviewCount * 5, 100);
+    let ratingConsistency = if (avgRating >= 2 && avgRating <= 4) { 100 } else { 70 };
+    (countScore + ratingConsistency) / 2
+  }
+
+  // Flag a review as inappropriate (requires verification)
+  public fn flagReview(reviewId: Field, reason: String) {
+    assert(ledger.reviews[reviewId] != null, "Review not found");
+    // In production, this would trigger a moderation workflow
+    // For now, we just log the flag
+  }
+
+  // Get platform statistics
+  public fn getPlatformStats() -> (Field, Field, Field) {
+    (ledger.totalReviews, ledger.platformRating, ledger.nextReviewId)
+  }
+
+  // Helper functions
+  private fn getCurrentTimestamp() -> Field {
+    // This would be provided by the runtime
+    0
+  }
+
+  private fn min(a: Field, b: Field) -> Field {
+    if (a < b) { a } else { b }
+  }
+}
